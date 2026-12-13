@@ -1,0 +1,4 @@
+# I file .bat restano con fine riga Windows (CRLF): con LF cmd.exe puo non trovare le etichette.
+*.bat -text
+# Il firmware compilato è un file binario: niente conversioni né diff testuali.
+*.bin binary

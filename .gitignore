@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+
+# Aggiornamento automatico di avvia.py (stato locale e copie delle modifiche).
+Progetto1.0/.aggiornamento.json
+Progetto1.0/backup/

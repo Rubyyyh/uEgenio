@@ -1,0 +1,41 @@
+# Accende il firmware compilato (Progetto1.0/firmware/uEgenio.bin) in Renode,
+# un emulatore di STM32F4, e controlla che si avvii, dica la versione giusta
+# e risponda ai comandi sulla seriale. Non sostituisce la prova sulla scheda vera
+# (servo, OLED e sensore non ci sono), ma scopre un firmware che non parte.
+name: Prova firmware nell'emulatore
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "Progetto1.0/firmware/**"
+      - ".github/workflows/prova-firmware.yml"
+      - ".github/renode/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  emulatore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Avvia il firmware e parla con la seriale
+        run: .github/renode/prova.sh Progetto1.0/firmware/uEgenio.bin "$(tr -d '[:space:]' < Progetto1.0/firmware/versione.txt)"
+
+      - name: Log di Renode
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: renode-risultati
+          path: ${{ runner.temp }}/risultati-renode
+          if-no-files-found: ignore

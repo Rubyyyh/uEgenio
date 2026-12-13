@@ -1,0 +1,155 @@
+# Compila il firmware della scheda (Nucleo-F401RE) a ogni modifica del codice
+# in Progetto1.0/uEgenio e salva il risultato in Progetto1.0/firmware/:
+#   uEgenio.bin   -> il file che avvia.bat copia sulla scheda
+#   versione.txt  -> i primi 7 caratteri del commit compilato
+# La stessa versione è scritta dentro il firmware (comando 'v' -> "FW: <versione>"),
+# così avvia.bat capisce se la scheda va aggiornata.
+name: Firmware
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "Progetto1.0/uEgenio/**"
+      - ".github/workflows/firmware.yml"
+      - ".github/renode/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Una compilazione per volta sullo stesso branch: l'ultima a finire è la più recente.
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PROGRAM_DIR: Progetto1.0/uEgenio
+      OUT_DIR: Progetto1.0/firmware
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Gli strumenti di mbed-os 6 vogliono un Python vecchio (3.9): actions/setup-python
+      # non lo offre più sui runner nuovi, uv lo scarica lo stesso.
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Python 3.9
+        run: |
+          uv python install 3.9
+          uv venv --seed --python 3.9 "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/venv/bin/python" --version
+
+      - name: Compilatore GCC Arm
+        id: gcc
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: "10.3-2021.10"
+
+      - name: Scarica mbed-os (revisione di mbed-os.lib)
+        working-directory: ${{ env.PROGRAM_DIR }}
+        run: |
+          lib=$(tr -d '\r\n' < mbed-os.lib)
+          url=${lib%%#*}
+          rev=${lib##*#}
+          echo "mbed-os: $url @ $rev"
+          git init -q mbed-os
+          git -C mbed-os fetch -q --depth 1 "$url" "$rev"
+          git -C mbed-os checkout -q FETCH_HEAD
+
+      - name: Installa mbed-cli
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<70" wheel mbed-cli
+          python -m pip install -r "$PROGRAM_DIR/mbed-os/requirements.txt"
+
+      - name: Scrivi la versione del firmware
+        working-directory: ${{ env.PROGRAM_DIR }}
+        run: |
+          ver=${GITHUB_SHA::7}
+          echo "FW_VER=$ver" >> "$GITHUB_ENV"
+          printf '#pragma once\n#define FW_VERSION "%s"\n' "$ver" > fw_version.h
+          cat fw_version.h
+
+      - name: Compila
+        working-directory: ${{ env.PROGRAM_DIR }}
+        run: |
+          mbed config root .
+          mbed config GCC_ARM_PATH "${{ steps.gcc.outputs.path }}"
+          mbed compile -m NUCLEO_F401RE -t GCC_ARM --profile release --build BUILD/ci 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Prepara i file del firmware
+        run: |
+          bin=$(find "$PROGRAM_DIR/BUILD/ci" -maxdepth 1 -name '*.bin' ! -name '*_application.bin' | head -n 1)
+          if [ -z "$bin" ]; then echo "::error::Nessun file .bin prodotto dalla compilazione"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/fw"
+          cp "$bin" "$RUNNER_TEMP/fw/uEgenio.bin"
+          printf '%s\n' "$FW_VER" > "$RUNNER_TEMP/fw/versione.txt"
+          ls -l "$RUNNER_TEMP/fw"
+          echo "::notice title=Firmware compilato::versione $FW_VER, $(stat -c %s "$RUNNER_TEMP/fw/uEgenio.bin") byte"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ env.FW_VER }}
+          path: ${{ runner.temp }}/fw/
+
+      # Prima di salvarlo: il firmware nuovo deve avviarsi nell'emulatore Renode,
+      # dire la sua versione e rispondere ai comandi sulla seriale.
+      - name: Prova il firmware nell'emulatore
+        run: .github/renode/prova.sh "$RUNNER_TEMP/fw/uEgenio.bin" "$FW_VER"
+
+      # Il commit va sull'ultima versione del branch (non su quella compilata):
+      # se nel frattempo è arrivato un altro push, si riparte da lì invece di
+      # fare un rebase, che sul file .bin darebbe conflitto.
+      # Il commit tocca solo Progetto1.0/firmware/ e ha [skip ci]: non riattiva il workflow.
+      - name: Salva il firmware nel repository
+        run: |
+          branch="$GITHUB_REF_NAME"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch -q origin "$branch"
+            git checkout -q -B firmware-update FETCH_HEAD
+            mkdir -p "$OUT_DIR"
+            cp "$RUNNER_TEMP/fw/uEgenio.bin" "$RUNNER_TEMP/fw/versione.txt" "$OUT_DIR/"
+            git add "$OUT_DIR"
+            if git diff --cached --quiet; then
+              echo "Il firmware nel repository è già questo."
+              exit 0
+            fi
+            git commit -q -m "Firmware compilato (versione $FW_VER) [skip ci]"
+            if git push -q origin "HEAD:refs/heads/$branch"; then
+              echo "Firmware $FW_VER salvato su $branch"
+              exit 0
+            fi
+            echo "Push rifiutato (tentativo $attempt), riprovo..."
+            sleep $((attempt * 5))
+          done
+          echo "::error::Impossibile salvare il firmware sul branch $branch"
+          exit 1
+
+      - name: Mostra l'errore di compilazione
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/build.log"
+          [ -f "$log" ] || exit 0
+          {
+            grep -inE 'error|fatal|traceback' "$log" | head -n 25
+            echo "----- ultime righe -----"
+            tail -n 40 "$log"
+          } > "$RUNNER_TEMP/err.txt"
+          msg=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$RUNNER_TEMP/err.txt" | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Compilazione firmware fallita::$msg"

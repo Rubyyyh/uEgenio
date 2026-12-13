@@ -1,0 +1,36 @@
+# Prova avvia.bat su un vero Windows, come lo usa uno studente: scarica lo ZIP,
+# lo estrae, apre avvia.bat (installa i pacchetti, controlla tutto) e verifica
+# che un avvia.bat cambiato si aggiorni da solo da GitHub mentre gira.
+# Senza scheda né microfono: quelli si provano sul PC del laboratorio.
+name: Prova su Windows
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "Progetto1.0/**"
+      - ".github/workflows/prova-windows.yml"
+      - ".github/scripts/prova_avvio_windows.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prova-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  avvio:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - name: Avvio da ZIP e aggiornamento automatico
+        shell: cmd
+        run: python .github\scripts\prova_avvio_windows.py %GITHUB_SHA%

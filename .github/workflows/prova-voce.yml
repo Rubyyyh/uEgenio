@@ -1,0 +1,50 @@
+# Prova la parte "voce" del controller: una voce sintetica (Piper) dice alcune frasi,
+# il controller le trascrive con il vero Whisper (modello small, come sul PC)
+# e calcola i comandi per il robot. Il microfono vero si prova in laboratorio.
+name: Prova voce (Whisper)
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+    paths:
+      - "Progetto1.0/AiMoodsGenAI.py"
+      - "Progetto1.0/requirements.txt"
+      - ".github/workflows/prova-voce.yml"
+      - ".github/scripts/prova_voce.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  voce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # torch solo CPU: quello normale per Linux scarica anche CUDA (alcuni GB).
+      - name: Pacchetti Python
+        run: |
+          python -m pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -q -r Progetto1.0/requirements.txt
+          python -m pip install -q piper-tts==1.9.1
+
+      - name: Voci sintetiche (italiana e inglese)
+        run: python -m piper_tts.download_voices --download-dir "$RUNNER_TEMP/voci" it_IT-paola-medium en_US-lessac-medium
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/whisper
+          key: whisper-small
+
+      - name: Frasi dette a voce -> Whisper -> comandi
+        env:
+          PIPER_VOCI: ${{ runner.temp }}/voci
+        run: python .github/scripts/prova_voce.py

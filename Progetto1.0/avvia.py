@@ -431,10 +431,50 @@ def restart_command(solo_controlli: bool) -> List[str]:
     return command
 
 
-def step_update(here: Path, fetch: Callable[[str, float], bytes], ask: Callable[[str, bool], bool]) -> str:
+LAUNCHER_TEST_TIMEOUT_S = 120
+
+
+def launcher_self_test(data: bytes) -> Optional[str]:
+    """
+    Prova un avvia.py scaricato prima di sostituire quello che c'è: lo salva in una
+    cartella temporanea e lancia il suo --self-test. None se va bene, altrimenti il motivo.
+    Serve perché è avvia.py a scaricare gli aggiornamenti: un avvia.py rotto non
+    potrebbe più scaricare la correzione.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "avvia.py"
+        script.write_bytes(data)
+        try:
+            result = subprocess.run(
+                [sys.executable, str(script), "--self-test"],
+                cwd=tmp,
+                env=child_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=LAUNCHER_TEST_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired:
+            return "la prova non è finita in tempo"
+        except OSError as exc:
+            return f"non riesco a lanciare la prova ({exc})"
+    if result.returncode == 0:
+        return None
+    lines = [line for line in (result.stderr or result.stdout or "").strip().splitlines() if line.strip()]
+    return lines[-1].strip() if lines else f"codice di uscita {result.returncode}"
+
+
+def step_update(
+    here: Path,
+    fetch: Callable[[str, float], bytes],
+    ask: Callable[[str, bool], bool],
+    check_launcher: Callable[[bytes], Optional[str]] = launcher_self_test,
+) -> str:
     """
     Controlla su GitHub se c'è una versione nuova di Progetto1.0 e, se lo studente vuole,
     la scarica. Ritorna "riavvia" se ha aggiornato i file, altrimenti "continua".
+    Un avvia.py nuovo che non supera il suo self-test non viene installato.
     """
     if is_git_checkout(here):
         print("ℹ️ Questa cartella viene da git: per aggiornarla usa git pull.")
@@ -475,6 +515,15 @@ def step_update(here: Path, fetch: Callable[[str, float], bytes], ask: Callable[
         save_update_state_or_warn(state_path, sha, digests)
         print(f"✅ uEgenio aggiornato (versione {sha[:7]})")
         return "continua"
+
+    # La versione resta da installare: al prossimo avvio si riprova, così una correzione arriva.
+    if "avvia.py" in to_write:
+        problem = check_launcher(new_files["avvia.py"])
+        if problem is not None:
+            print(f"⚠️ Su GitHub c'è una versione nuova ({sha[:7]}), ma il suo avvia.py non supera la prova:")
+            print(f"   {problem}")
+            print("ℹ️ Uso la versione che c'è. Riprovo al prossimo avvio.")
+            return "continua"
 
     print(f"⬇️ Su GitHub c'è una versione nuova di uEgenio ({sha[:7]}: {title}).")
     print(f"   Cambiano {len(to_write)} file.")
@@ -952,7 +1001,11 @@ def run_self_test() -> int:
     zip_url = COMMIT_ZIP_URL.format(sha=new_sha)
     normal_github = {LATEST_COMMIT_URL: commit_reply, zip_url: update_zip}
 
-    def update_scenario(github: Mapping[str, Any], answer: bool, prepare: Callable[[Path], None]) -> tuple:
+    launcher_ok = lambda data: None  # gli avvia.py finti dei test non sono Python vero
+
+    def update_scenario(
+        github: Mapping[str, Any], answer: bool, prepare: Callable[[Path], None], check_launcher: Callable[[bytes], Optional[str]] = launcher_ok
+    ) -> tuple:
         """Esegue step_update in una cartella Progetto1.0 temporanea; ritorna cosa è successo."""
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp) / "Progetto1.0"
@@ -961,7 +1014,7 @@ def run_self_test() -> int:
             (here / "uEgenio" / "main.cpp").write_bytes(b"main vecchio")
             prepare(here)
             fetch, ask = FakeGitHub(github), FakeAsk(answer)
-            result = step_update(here, fetch, ask)
+            result = step_update(here, fetch, ask, check_launcher)
             state = load_update_state(here / ".aggiornamento.json")
             return (
                 result,
@@ -1044,7 +1097,7 @@ def run_self_test() -> int:
         (here / "uEgenio" / "main.cpp").write_bytes(b"main vecchio")
         old_state(here)
         (here / "avvia.py").mkdir()  # una cartella al posto del file: la scrittura fallisce
-        result = step_update(here, FakeGitHub(normal_github), FakeAsk(True))
+        result = step_update(here, FakeGitHub(normal_github), FakeAsk(True), launcher_ok)
         t.check("scrittura fallita -> si va avanti", lambda: result, "continua")
         t.check("... versione non salvata", lambda: load_update_state(here / ".aggiornamento.json").get("commit"), "0000000old")
         t.check("... nessun file .nuovo lasciato", lambda: sorted(p.name for p in here.glob("*.nuovo")), [])
@@ -1068,6 +1121,33 @@ def run_self_test() -> int:
         ("riavvia", b"avvia nuovo"),
     )
 
+    tested: List[bytes] = []
+
+    def broken_launcher(data: bytes) -> Optional[str]:
+        tested.append(data)
+        return "SyntaxError: invalid syntax"
+
+    t.check(
+        "avvia.py nuovo rotto -> niente domande, resta il vecchio, si riprova al prossimo avvio",
+        lambda: update_scenario(normal_github, True, old_state, broken_launcher),
+        ("continua", b"avvia vecchio", "0000000old", 0, 2, []),
+    )
+    t.check("... la prova riceve l'avvia.py scaricato", lambda: tested[-1:], [b"avvia nuovo"])
+
+    def only_main_changes(here: Path) -> None:
+        old_state(here)
+        (here / "avvia.py").write_bytes(b"avvia nuovo")
+
+    t.check(
+        "avvia.py non cambia -> nessuna prova",
+        lambda: (update_scenario(normal_github, True, only_main_changes, broken_launcher)[0], len(tested)),
+        ("riavvia", 1),
+    )
+    t.check("prova vera: avvia.py con errore di sintassi", lambda: "SyntaxError" in (launcher_self_test(b"def rotto(:\n") or ""), True)
+    t.check("prova vera: avvia.py che esce con errore", lambda: launcher_self_test(b"raise SystemExit(3)\n") is not None, True)
+    # Non si prova questo stesso avvia.py: il suo self-test rilancerebbe sé stesso all'infinito.
+    t.check("prova vera: avvia.py che supera la prova", lambda: launcher_self_test(b"import sys\nsys.exit(0)\n"), None)
+
     bad_zip_github = {LATEST_COMMIT_URL: commit_reply, zip_url: b"non sono uno zip"}
     t.check("ZIP rovinato -> si va avanti", lambda: update_scenario(bad_zip_github, True, old_state)[0:2], ("continua", b"avvia vecchio"))
 
@@ -1076,7 +1156,7 @@ def run_self_test() -> int:
         here = Path(tmp) / "Progetto1.0"
         here.mkdir()
         git_fetch = FakeGitHub(normal_github)
-        t.check("clone git -> nessuna richiesta a GitHub", lambda: (step_update(here, git_fetch, FakeAsk(True)), git_fetch.urls), ("continua", []))
+        t.check("clone git -> nessuna richiesta a GitHub", lambda: (step_update(here, git_fetch, FakeAsk(True), launcher_ok), git_fetch.urls), ("continua", []))
 
     print("\n🧪 Self-test domande e avvio:")
 

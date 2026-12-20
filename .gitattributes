@@ -2,3 +2,7 @@
 *.bat -text
 # Il firmware compilato è un file binario: niente conversioni né diff testuali.
 *.bin binary
+# Fuori dallo ZIP che scaricano gli studenti (restano nel repository):
+# strumenti di Claude Code e piani/spec di sviluppo.
+/.claude export-ignore
+/docs/superpowers export-ignore

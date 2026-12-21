@@ -45,7 +45,7 @@ jobs:
 
       # Gli strumenti di mbed-os 6 vogliono un Python vecchio (3.9): actions/setup-python
       # non lo offre più sui runner nuovi, uv lo scarica lo stesso.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Python 3.9
         run: |

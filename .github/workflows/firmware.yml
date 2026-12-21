@@ -41,7 +41,7 @@ jobs:
       PROGRAM_DIR: Progetto1.0/uEgenio
       OUT_DIR: Progetto1.0/firmware
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Gli strumenti di mbed-os 6 vogliono un Python vecchio (3.9): actions/setup-python
       # non lo offre più sui runner nuovi, uv lo scarica lo stesso.
@@ -142,7 +142,7 @@ jobs:
       OUT_DIR: Progetto1.0/firmware
       FW_VER: ${{ needs.build.outputs.fw_ver }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 

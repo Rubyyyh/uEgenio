@@ -63,6 +63,10 @@ MIN_AUDIO_RMS = 0.003             # Sotto questa soglia evita trascrizioni casua
 USE_HEURISTIC = True
 
 WHISPER_MODEL_NAME = os.getenv("WHISPER_MODEL_NAME", "small")
+WHISPER_INITIAL_PROMPT = (
+    "Comandi per il robot: manda un bacio, controlla la zona, pattuglia, saluta, "
+    "fermati, stop, prendi l'oggetto, pick and place."
+)
 GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "gemini-2.5-flash-lite")
 GEMINI_API_VERSION = os.getenv("GEMINI_API_VERSION", "v1beta")
 # Nei modelli con "thinking" (es. gemini-2.5-flash/pro) anche il ragionamento
@@ -251,6 +255,8 @@ KISS_PHRASES = [
 PATROL_PHRASES = [
     "patrol", "pattuglia", "pattugliare", "fai la pattuglia", "inizia la pattuglia",
     "controlla la zona", "controlla l area", "controlla area", "giro di controllo",
+    # Whisper a volte unisce "controlla la" in una parola: "Controllala zona."
+    "controllala zona", "controllala area",
     "fai un giro", "sorveglia", "ronda", "perlustra", "controlla intorno",
 ]
 
@@ -709,7 +715,9 @@ def transcribe(model, audio: np.ndarray) -> str:
         return ""
 
     print("📝 Trascrivo...")
-    result = model.transcribe(audio, fp16=False, language="it")
+    # Le parole dei comandi aiutano Whisper a scriverle giuste, anche quelle inglesi
+    # come "pick and place" (con solo language="it" diventava "Your turn.").
+    result = model.transcribe(audio, fp16=False, language="it", initial_prompt=WHISPER_INITIAL_PROMPT)
     return result.get("text", "").strip()
 
 
@@ -902,6 +910,7 @@ def run_self_test() -> int:
         ("ferma il saluto e prendi l'oggetto", "IDLE", ["6", "7"]),
         ("smetti di pattugliare e salutami", "IDLE", ["6", "5"]),
         ("controlla la zona", "IDLE", ["4"]),
+        ("Controllala zona.", "IDLE", ["4"]),
         ("salutami", "IDLE", ["5"]),
         ("sei brutto", "IDLE", ["2"]),
         ("bravo robot", "IDLE", ["1"]),

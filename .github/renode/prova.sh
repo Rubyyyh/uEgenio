@@ -10,7 +10,7 @@ renode="$tmp/renode"
 # Versione fissa e controllata: "latest" cambierebbe da sola sotto la prova.
 # Per aggiornarla: cambia la versione, lancia la prova e copia l'impronta che stampa.
 RENODE_VERSION=1.16.1
-RENODE_SHA256=da_calcolare
+RENODE_SHA256=00e113cdbd0f5354cf2f64bbe3f5a070d8958409542fca66e45ac97d982938c0
 
 if [ ! -x "$renode/renode-test" ]; then
   curl -fsSL --retry 3 -o "$tmp/renode.tar.gz" \

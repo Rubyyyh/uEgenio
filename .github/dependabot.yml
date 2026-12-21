@@ -1,0 +1,8 @@
+# Le azioni dei workflow sono fissate a uno SHA: Dependabot propone una PR
+# quando esce una versione nuova, così restano aggiornate (la CI le prova prima del merge).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

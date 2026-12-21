@@ -17,8 +17,10 @@ on:
       - ".github/renode/**"
   workflow_dispatch:
 
+# Il job che compila usa azioni e pacchetti di terzi: può solo leggere.
+# Solo il job "salva", che non usa codice di terzi, può scrivere sul repository.
 permissions:
-  contents: write
+  contents: read
 
 # Una compilazione per volta sullo stesso branch: l'ultima a finire è la più recente.
 concurrency:
@@ -33,17 +35,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      fw_ver: ${{ steps.versione.outputs.fw_ver }}
     env:
       PROGRAM_DIR: Progetto1.0/uEgenio
       OUT_DIR: Progetto1.0/firmware
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Gli strumenti di mbed-os 6 vogliono un Python vecchio (3.9): actions/setup-python
       # non lo offre più sui runner nuovi, uv lo scarica lo stesso.
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
 
       - name: Python 3.9
         run: |
@@ -55,7 +57,7 @@ jobs:
 
       - name: Compilatore GCC Arm
         id: gcc
-        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        uses: carlosperate/arm-none-eabi-gcc-action@49f4db4520f840e77ab1e99b24cfac2c540a21b1 # v1
         with:
           release: "10.3-2021.10"
 
@@ -73,14 +75,16 @@ jobs:
       - name: Installa mbed-cli
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "setuptools<70" wheel mbed-cli
+          python -m pip install "setuptools<70" wheel "mbed-cli==1.10.5"
           python -m pip install -r "$PROGRAM_DIR/mbed-os/requirements.txt"
 
       - name: Scrivi la versione del firmware
+        id: versione
         working-directory: ${{ env.PROGRAM_DIR }}
         run: |
           ver=${GITHUB_SHA::7}
           echo "FW_VER=$ver" >> "$GITHUB_ENV"
+          echo "fw_ver=$ver" >> "$GITHUB_OUTPUT"
           printf '#pragma once\n#define FW_VERSION "%s"\n' "$ver" > fw_version.h
           cat fw_version.h
 
@@ -101,7 +105,7 @@ jobs:
           ls -l "$RUNNER_TEMP/fw"
           echo "::notice title=Firmware compilato::versione $FW_VER, $(stat -c %s "$RUNNER_TEMP/fw/uEgenio.bin") byte"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-${{ env.FW_VER }}
           path: ${{ runner.temp }}/fw/
@@ -110,6 +114,46 @@ jobs:
       # dire la sua versione e rispondere ai comandi sulla seriale.
       - name: Prova il firmware nell'emulatore
         run: .github/renode/prova.sh "$RUNNER_TEMP/fw/uEgenio.bin" "$FW_VER"
+
+      - name: Mostra l'errore di compilazione
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/build.log"
+          [ -f "$log" ] || exit 0
+          {
+            grep -inE 'error|fatal|traceback' "$log" | head -n 25
+            echo "----- ultime righe -----"
+            tail -n 40 "$log"
+          } > "$RUNNER_TEMP/err.txt"
+          msg=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$RUNNER_TEMP/err.txt" | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Compilazione firmware fallita::$msg"
+
+  # Salva sul repository il firmware già compilato e provato dal job "build".
+  # Ha il permesso di scrittura, quindi qui gira solo codice di GitHub
+  # (checkout e gh): niente azioni di terzi, niente pip.
+  salva:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      OUT_DIR: Progetto1.0/firmware
+      FW_VER: ${{ needs.build.outputs.fw_ver }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Scarica il firmware provato
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "firmware-$FW_VER" --dir "$RUNNER_TEMP/fw"
+          ls -l "$RUNNER_TEMP/fw"
+          test -s "$RUNNER_TEMP/fw/uEgenio.bin"
+          test "$(tr -d '[:space:]' < "$RUNNER_TEMP/fw/versione.txt")" = "$FW_VER"
 
       # Il commit va sull'ultima versione del branch (non su quella compilata):
       # se nel frattempo è arrivato un altro push, si riparte da lì invece di
@@ -140,16 +184,3 @@ jobs:
           done
           echo "::error::Impossibile salvare il firmware sul branch $branch"
           exit 1
-
-      - name: Mostra l'errore di compilazione
-        if: failure()
-        run: |
-          log="$RUNNER_TEMP/build.log"
-          [ -f "$log" ] || exit 0
-          {
-            grep -inE 'error|fatal|traceback' "$log" | head -n 25
-            echo "----- ultime righe -----"
-            tail -n 40 "$log"
-          } > "$RUNNER_TEMP/err.txt"
-          msg=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$RUNNER_TEMP/err.txt" | awk '{printf "%s%%0A", $0}')
-          echo "::error title=Compilazione firmware fallita::$msg"

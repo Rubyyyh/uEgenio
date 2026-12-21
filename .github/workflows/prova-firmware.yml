@@ -27,14 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Avvia il firmware e parla con la seriale
         run: .github/renode/prova.sh Progetto1.0/firmware/uEgenio.bin "$(tr -d '[:space:]' < Progetto1.0/firmware/versione.txt)"
 
       - name: Log di Renode
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: renode-risultati
           path: ${{ runner.temp }}/risultati-renode

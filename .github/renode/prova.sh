@@ -7,8 +7,19 @@ versione="$2"
 tmp="${RUNNER_TEMP:-/tmp}"
 renode="$tmp/renode"
 
+# Versione fissa e controllata: "latest" cambierebbe da sola sotto la prova.
+# Per aggiornarla: cambia la versione, lancia la prova e copia l'impronta che stampa.
+RENODE_VERSION=1.16.1
+RENODE_SHA256=da_calcolare
+
 if [ ! -x "$renode/renode-test" ]; then
-  curl -fsSL --retry 3 -o "$tmp/renode.tar.gz" https://builds.renode.io/renode-latest.linux-portable-dotnet.tar.gz
+  curl -fsSL --retry 3 -o "$tmp/renode.tar.gz" \
+    "https://github.com/renode/renode/releases/download/v$RENODE_VERSION/renode-$RENODE_VERSION.linux-portable-dotnet.tar.gz"
+  got=$(sha256sum "$tmp/renode.tar.gz" | cut -d' ' -f1)
+  if [ "$got" != "$RENODE_SHA256" ]; then
+    echo "::error::Renode $RENODE_VERSION scaricato con impronta $got, attesa $RENODE_SHA256"
+    exit 1
+  fi
   mkdir -p "$renode"
   tar -xzf "$tmp/renode.tar.gz" -C "$renode" --strip-components=1
   /usr/bin/python3 -m venv "$renode/venv"
